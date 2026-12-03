@@ -670,8 +670,9 @@
     // Ekstensi konfigurasi pencocokan Tarikan Flow Report
     const FLOW_EXT_CONFIG = {
       preferFlowReportValue: true,     // Utamakan nilai dari Tarikan Flow Report jika ditemukan
-      allowDateFallback: true,         // Jika tanggal kirim tidak cocok persis, cari berdasarkan No Dokumen/SL/PO atau Customer
-      includeTaxWhenRawSubTotal: false // Biarkan nilai asli kolom Flow Report apa adanya sesuai sheet
+      useSubtotalColumn: true,         // Gunakan kolom Subtotal (F) dari Tarikan Flow Report agar selaras dengan Subtotal dokumen
+      allowDateFallback: false,        // Hindari menjumlahkan baris lintas tanggal yang tidak cocok dengan tanggal/dokumen kirim
+      includeTaxWhenRawSubTotal: false
     };
 
     let flowMatchAudit = [];
@@ -683,29 +684,34 @@
     }
 
     function detectFlowColumns(rows) {
-      // Deteksi otomatis indeks kolom jika header berubah, dengan default A=0, C=2, E=4, K=10, M=12
-      let colDoc = 0, colDate = 2, colCust = 4, colVal = 10, colKet = 12;
+      // Default layout Tarikan Flow Report: A=0 (Doc), C=2 (Date), E=4 (Customer), F=5 (Subtotal), K=10 (Product Sales Total), M=12 (Additional Info)
+      let colDoc = 0, colDate = 2, colCust = 4, colSubtotal = 5, colVal = 10, colKet = 12;
       for (let i = 0; i < Math.min(rows.length, 10); i++) {
         const r = rows[i] || [];
         const joined = r.map(c => String(c || '').toLowerCase().trim());
         const hasHeaderHint = joined.some(h =>
-          h.includes('transaction') || h.includes('dokumen') || h.includes('tanggal') ||
-          h.includes('customer') || h.includes('total') || h.includes('value') || h.includes('amount')
+          h.includes('transaction') || h.includes('sales number') || h.includes('dokumen') ||
+          h.includes('tanggal') || h.includes('required da') || h.includes('customer') || h.includes('subtotal')
         );
         if (hasHeaderHint) {
           r.forEach((cell, idx) => {
             const h = String(cell || '').toLowerCase().trim();
             if (!h) return;
-            if ((h.includes('transaction') || h.includes('no sl') || h.includes('no dok') || h === 'no') && idx <= 3) colDoc = idx;
-            else if (h.includes('tanggal') || h.includes('tgl') || h.includes('date')) colDate = idx;
+            if ((h.includes('transaction') || h.includes('sales number') || h.includes('no sl') || h.includes('no dok')) && idx <= 3) colDoc = idx;
+            else if (h.includes('tanggal') || h.includes('required da') || h.includes('tgl')) colDate = idx;
             else if (h.includes('customer') || h.includes('cust') || h.includes('outlet') || h.includes('store')) colCust = idx;
-            else if (h.includes('total') || h.includes('value') || h.includes('amount') || h.includes('nilai') || h.includes('rupiah') || h.includes('grand')) colVal = idx;
-            else if (h.includes('ket') || h.includes('note') || h.includes('remark') || h.includes('po')) colKet = idx;
+            else if (h.includes('subtotal') || h.includes('sub total')) colSubtotal = idx;
+            else if (h.includes('product sales t') || h.includes('total') || h.includes('value') || h.includes('amount') || h.includes('nilai') || h.includes('rupiah')) {
+              if (!h.includes('discount') && !h.includes('vat') && !h.includes('tax') && !h.includes('cost')) {
+                colVal = idx;
+              }
+            }
+            else if (h.includes('additional') || h.includes('ket') || h.includes('note') || h.includes('remark') || h.includes('po')) colKet = idx;
           });
           break;
         }
       }
-      return { colDoc, colDate, colCust, colVal, colKet };
+      return { colDoc, colDate, colCust, colSubtotal, colVal, colKet };
     }
 
     function processFlowReportMatrix(rows) {
@@ -723,6 +729,7 @@
         const docNo = String(cols[colsMap.colDoc] || '').trim();
         const rawTglKirim = String(cols[colsMap.colDate] || '').trim();
         const rawCust = String(cols[colsMap.colCust] || '').trim();
+        const rawSubtotal = String(cols[colsMap.colSubtotal] || '').trim();
         const rawColK = String(cols[colsMap.colVal] || '').trim();
         const rawKetM = String(cols[colsMap.colKet] || '').trim();
 
@@ -730,6 +737,7 @@
         const valLower = rawColK.toLowerCase();
         if (
           docLower === 'transaction number' ||
+          docLower === 'product sales number' ||
           docLower === 'no dokumen' ||
           docLower === 'transaction no' ||
           valLower.includes('total') && !/[0-9]/.test(rawColK.replace(/[^0-9]/g, ''))
@@ -737,17 +745,19 @@
           continue;
         }
 
+        const subtotalVal = parseIndoCurrency(rawSubtotal);
         const valK = parseIndoCurrency(rawColK);
+        const effectiveVal = (FLOW_EXT_CONFIG.useSubtotalColumn && subtotalVal > 0) ? subtotalVal : (subtotalVal > 0 && valK === 0 ? subtotalVal : valK);
         const normTgl = normalizeDateString(rawTglKirim);
         const cleanDoc = cleanString(docNo);
         const tokens = extractDocTokens(`${docNo} ${rawCust} ${rawKetM}`);
 
         if (cleanDoc) {
-          flowByDocNo[cleanDoc] = (flowByDocNo[cleanDoc] || 0) + valK;
+          flowByDocNo[cleanDoc] = (flowByDocNo[cleanDoc] || 0) + effectiveVal;
         }
         tokens.forEach(tok => {
           if (tok && flowByDocNo[tok] === undefined) {
-            flowByDocNo[tok] = valK;
+            flowByDocNo[tok] = effectiveVal;
           }
         });
 
@@ -761,7 +771,8 @@
           RawCleanCust: cleanString(rawCust),
           KetM: rawKetM,
           CleanKetM: cleanCompanyName(rawKetM),
-          ValueColK: valK
+          SubtotalColF: subtotalVal,
+          ValueColK: effectiveVal
         };
 
         flowReportData.push(entry);
@@ -867,7 +878,7 @@
         const custOrders = ordersByCust[row.CleanCustomer] || [];
         const relevantOrders = dateOrders.length > 0 ? dateOrders : custOrders;
 
-        // 1. Cocokkan via nomor transaksi / PO / SL pada INPUT ORDER
+        // 1. Cocokkan via nomor transaksi / PO / SL pada INPUT ORDER (prioritas pada tanggal kirim yang sama)
         if (relevantOrders.length > 0) {
           const seenDocs = new Set();
           for (let j = 0; j < relevantOrders.length; j++) {
@@ -883,7 +894,7 @@
                   seenDocs.add(dk);
                   resolvedValue += flowByDocNo[dk];
                   matchedDocs.push(o.TransactionNumber || dk);
-                  matchSource = 'INPUT_ORDER -> Tarikan Flow Report';
+                  matchSource = 'INPUT_ORDER -> Tarikan Flow Report (Subtotal)';
                 }
               }
             }
