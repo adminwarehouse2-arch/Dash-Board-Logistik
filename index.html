@@ -542,7 +542,7 @@
     }
 
     // Menggunakan Web Worker pada PapaParse agar parsing ribuan baris CSV tidak membuat browser macet/freeze
-    function fetchRawMatrixCSV(url, timeoutMs = 12000) {
+    function fetchRawMatrixCSV(url, timeoutMs = 8000) {
       return new Promise(resolve => {
         let done = false;
         const timer = setTimeout(() => { if (!done) { done = true; resolve([]); } }, timeoutMs);
@@ -557,7 +557,7 @@
       });
     }
 
-    function fetchCSVWithTimeout(url, timeoutMs = 12000) {
+    function fetchCSVWithTimeout(url, timeoutMs = 8000) {
       return new Promise(resolve => {
         let done = false;
         const timer = setTimeout(() => { if (!done) { done = true; resolve([]); } }, timeoutMs);
@@ -572,6 +572,46 @@
       });
     }
 
+    // Cache memori untuk Flow Report & Input Order agar sinkronisasi cepat tanpa menunggu ulang sheet besar bila tidak perlu
+    let cachedFlowRows = [];
+    let cachedOrderRows = [];
+    let lastFlowSyncAt = 0;
+
+    function applyParsedSheetPayloads(jadwalData, tambahanData, flowMatrix, orderData) {
+      if (flowMatrix && flowMatrix.length > 0) {
+        cachedFlowRows = flowMatrix;
+        processFlowReportMatrix(flowMatrix);
+        lastFlowSyncAt = Date.now();
+      } else if (cachedFlowRows.length > 0 && flowReportData.length === 0) {
+        processFlowReportMatrix(cachedFlowRows);
+      }
+
+      if (orderData && orderData.length > 0) {
+        cachedOrderRows = orderData;
+        processOrderDetailsData(orderData);
+      } else if (cachedOrderRows.length > 0 && orderDetailsData.length === 0) {
+        processOrderDetailsData(cachedOrderRows);
+      }
+
+      if (jadwalData.length > 0 || tambahanData.length > 0) {
+        processRawData(jadwalData, tambahanData);
+        syncAllMissingValues();
+        try { localStorage.setItem('cache_raw_jadwal_v2', JSON.stringify(rawData)); } catch (e) {}
+      } else if (rawData.length > 0 && flowReportData.length > 0) {
+        syncAllMissingValues();
+      }
+
+      if (activeTab === 'dashboard') renderCalendarDashboard();
+      else if (activeTab === 'pickup') renderPickupCalendar();
+      else renderDashboard();
+
+      const scheduleIdle = window.requestIdleCallback || (cb => setTimeout(cb, 20));
+      scheduleIdle(() => {
+        renderOutstandingTable();
+        if (activeTab === 'pickup') renderPickupPendingList();
+      });
+    }
+
     function fetchSheetData(forceBust = false) {
       if (isFetching) return;
       isFetching = true;
@@ -579,48 +619,52 @@
       const badge = document.getElementById('syncBadge');
       badge.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-amber-300"></i> Syncing...`;
 
+      // Hanya gunakan cache-buster saat user eksplisit klik Sync Data dengan forceBust=true
       const bust = forceBust ? `&_t=${Date.now()}` : '';
+      const isFlowFresh = !forceBust && cachedFlowRows.length > 0 && (Date.now() - lastFlowSyncAt < 300000);
 
-      Promise.all([
-        fetchCSVWithTimeout(CSV_JADWAL_URL + bust, 12000),
-        fetchCSVWithTimeout(CSV_TAMBAHAN_URL + bust, 12000),
-        fetchRawMatrixCSV(CSV_FLOW_GID_URL + bust, 14000),
-        fetchCSVWithTimeout(CSV_ORDER_URL + bust, 14000)
-      ]).then(async ([jadwalData, tambahanData, flowMatrix, orderData]) => {
-        if (!flowMatrix || flowMatrix.length === 0) {
-          flowMatrix = await fetchRawMatrixCSV(CSV_FLOW_NAME_URL + bust, 12000);
-        }
+      // Tahap 1 (Cepat): prioritaskan Jadwal + Tambahan Routing agar kalender langsung update tanpa menunggu Flow Report besar
+      const fastJadwalPromise = fetchCSVWithTimeout(CSV_JADWAL_URL + bust, 8000);
+      const fastTambahanPromise = fetchCSVWithTimeout(CSV_TAMBAHAN_URL + bust, 8000);
 
-        if (flowMatrix && flowMatrix.length > 0) {
-          processFlowReportMatrix(flowMatrix);
-        }
-
-        if (orderData && orderData.length > 0) {
-          processOrderDetailsData(orderData);
-        }
-
+      Promise.all([fastJadwalPromise, fastTambahanPromise]).then(([jadwalData, tambahanData]) => {
         if (jadwalData.length > 0 || tambahanData.length > 0) {
           processRawData(jadwalData, tambahanData);
-          syncAllMissingValues();
-          try { localStorage.setItem('cache_raw_jadwal_v2', JSON.stringify(rawData)); } catch (e) {}
+          if (cachedFlowRows.length > 0) {
+            processFlowReportMatrix(cachedFlowRows);
+            syncAllMissingValues();
+          }
+          if (activeTab === 'dashboard') renderCalendarDashboard();
+          else if (activeTab === 'pickup') renderPickupCalendar();
+          else renderDashboard();
         }
-
-        // Render tab aktif terlebih dahulu, sisanya di idle time agar tidak blocking
-        if (activeTab === 'dashboard') renderCalendarDashboard();
-        else if (activeTab === 'pickup') renderPickupCalendar();
-        else renderDashboard();
-
-        const scheduleIdle = window.requestIdleCallback || (cb => setTimeout(cb, 30));
-        scheduleIdle(() => {
-          renderOutstandingTable();
-          if (activeTab === 'pickup') renderPickupPendingList();
-        });
-
-        const timeStamp = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-        badge.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-400"></i> Data Ready (${timeStamp})`;
-      }).finally(() => {
-        isFetching = false;
       });
+
+      // Tahap 2 (Paralel di latar belakang): ambil Tarikan Flow Report & INPUT ORDER, lalu re-match Value begitu tiba
+      const flowPromise = isFlowFresh
+        ? Promise.resolve(cachedFlowRows)
+        : fetchRawMatrixCSV(CSV_FLOW_GID_URL + bust, 9000).then(async rows => {
+            if (rows && rows.length > 0) return rows;
+            return await fetchRawMatrixCSV(CSV_FLOW_NAME_URL + bust, 8000);
+          });
+
+      const orderPromise = (!forceBust && cachedOrderRows.length > 0 && (Date.now() - lastFlowSyncAt < 300000))
+        ? Promise.resolve(cachedOrderRows)
+        : fetchCSVWithTimeout(CSV_ORDER_URL + bust, 9000);
+
+      Promise.all([fastJadwalPromise, fastTambahanPromise, flowPromise, orderPromise])
+        .then(([jadwalData, tambahanData, flowMatrix, orderData]) => {
+          applyParsedSheetPayloads(jadwalData, tambahanData, flowMatrix, orderData);
+          const timeStamp = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+          badge.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-400"></i> Data Ready (${timeStamp})`;
+        })
+        .catch(() => {
+          const timeStamp = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+          badge.innerHTML = `<i class="fa-solid fa-circle-check text-amber-300"></i> Partial Ready (${timeStamp})`;
+        })
+        .finally(() => {
+          isFetching = false;
+        });
     }
 
     // Ekstensi konfigurasi pencocokan Tarikan Flow Report
