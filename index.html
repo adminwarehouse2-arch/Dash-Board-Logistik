@@ -801,6 +801,58 @@
       return false;
     }
 
+    function processOrderDetailsData(data) {
+      orderDetailsData = [];
+      ordersByDate = {};
+      ordersByCust = {};
+
+      for (let i = 0; i < data.length; i++) {
+        const item = data[i];
+        const getVal = keys => {
+          for (let k of keys) {
+            if (item[k] !== undefined && String(item[k]).trim() !== '') return String(item[k]).trim();
+          }
+          return '';
+        };
+        const parseNum = val => parseFloat(String(val || '0').replace(/[^0-9.-]/g, '')) || 0;
+
+        const normTgl = normalizeDateString(getVal(['Tanggal Kirim', 'Tanggal', 'Transaction Date']));
+        const custName = getVal(['Nama Customer', 'Customer', 'Destination']);
+        const cleanCust = cleanString(custName);
+
+        const parsed = {
+          TanggalKirim: normTgl,
+          NamaCustomer: custName,
+          CleanCustomer: cleanCust,
+          TransactionNumber: getVal(['Transaction Number', 'No Dokumen']),
+          NoPO: getVal(['NO PO', 'PO Number']) || '-',
+          Status: getVal(['Status', 'F', 'status']) || '-',
+          Armada: getVal(['Armada']) || '-',
+          NamaBarang: getVal(['Product Name', 'Nama Barang', 'O']) || '-',
+          KodeBarang: getVal(['Product Code', 'Kode Barang', 'P']) || '-',
+          Unit: getVal(['Unit', 'Q']) || 'Pack',
+          Qty: parseNum(getVal(['Qty', 'R'])),
+          DeliveredQty: parseNum(getVal(['Delivered Qty', 'S'])),
+          OutstandingQty: parseNum(getVal(['Outstanding Qty', 'T'])),
+          Note: getVal(['Note', 'Catatan', 'Keterangan']) || ''
+        };
+
+        if (parsed.TanggalKirim || parsed.NamaCustomer) {
+          orderDetailsData.push(parsed);
+          if (normTgl) {
+            if (!ordersByDate[normTgl]) ordersByDate[normTgl] = [];
+            ordersByDate[normTgl].push(parsed);
+          }
+          if (cleanCust) {
+            if (!ordersByCust[cleanCust]) ordersByCust[cleanCust] = [];
+            ordersByCust[cleanCust].push(parsed);
+          }
+        }
+      }
+    }
+
+    // Lookup O(1) per tanggal — tidak lagi memindai seluruh ribuan data untuk setiap baris
+
     // Sinkronisasi Value dari Tarikan Flow Report (dengan dukungan tanggal sama, dokumen/PO/SL, serta fallback lintas tanggal)
     function syncAllMissingValues() {
       flowMatchAudit = [];
