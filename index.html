@@ -884,10 +884,9 @@
           for (let j = 0; j < relevantOrders.length; j++) {
             const o = relevantOrders[j];
             if (isCustomerMatch(row, o.NamaCustomer, `${o.TransactionNumber} ${o.NoPO} ${o.Note}`)) {
-              const docKeys = [
-                cleanString(o.TransactionNumber),
-                ...extractDocTokens(`${o.TransactionNumber} ${o.NoPO} ${o.Note}`)
-              ].filter(Boolean);
+              const primaryDoc = cleanString(o.TransactionNumber);
+              const extraTokens = extractDocTokens(`${o.NoPO} ${o.Note}`).filter(t => t && t !== primaryDoc);
+              const docKeys = primaryDoc ? [primaryDoc] : extraTokens;
 
               for (const dk of docKeys) {
                 if (!seenDocs.has(dk) && flowByDocNo[dk] !== undefined && flowByDocNo[dk] > 0) {
