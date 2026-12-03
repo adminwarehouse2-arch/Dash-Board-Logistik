@@ -1020,6 +1020,7 @@
       document.getElementById('modalKeteranganSaveStatus').classList.add('hidden');
 
       const cleanTargetCust = cleanString(customerName);
+      const targetComp = cleanCompanyName(customerName);
       const normTargetDate = normalizeDateString(tanggalStr);
 
       const matchedRow = rawData.find(r => r.CleanCustomer === cleanTargetCust && r.Tanggal === normTargetDate);
@@ -1029,16 +1030,34 @@
       document.getElementById('modalLoading').classList.add('hidden');
       document.getElementById('modalContent').classList.remove('hidden');
 
-      // Pencarian cepat menggunakan bucket ordersByDate / ordersByCust
-      const dateBucket = ordersByDate[normTargetDate] || [];
-      let matchedItems = dateBucket.filter(item =>
-        item.CleanCustomer.includes(cleanTargetCust) || cleanTargetCust.includes(item.CleanCustomer)
-      );
+      const isStrictCustomerMatch = item => {
+        const itemClean = item.CleanCustomer || cleanString(item.NamaCustomer);
+        const itemComp = cleanCompanyName(item.NamaCustomer);
 
+        if (cleanTargetCust && itemClean === cleanTargetCust) return true;
+        if (targetComp.length >= 4 && itemComp.length >= 4) {
+          if (itemComp === targetComp || itemComp.includes(targetComp) || targetComp.includes(itemComp)) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      // Utamakan item pada tanggal kirim yang sama dengan kecocokan nama customer yang ketat
+      const dateBucket = ordersByDate[normTargetDate] || [];
+      let matchedItems = dateBucket.filter(isStrictCustomerMatch);
+
+      // Jika di tanggal tersebut belum ada item, cek bucket customer yang sama secara ketat
       if (matchedItems.length === 0) {
-        matchedItems = ordersByCust[cleanTargetCust] || orderDetailsData.filter(item =>
-          item.CleanCustomer.includes(cleanTargetCust) || cleanTargetCust.includes(item.CleanCustomer)
-        );
+        const directCustBucket = ordersByCust[cleanTargetCust] || [];
+        if (directCustBucket.length > 0) {
+          matchedItems = directCustBucket;
+        } else if (targetComp.length >= 4) {
+          matchedItems = orderDetailsData.filter(item => {
+            const itemComp = cleanCompanyName(item.NamaCustomer);
+            return itemComp.length >= 4 && (itemComp === targetComp || itemComp.includes(targetComp) || targetComp.includes(itemComp));
+          });
+        }
       }
 
       renderModalTable(matchedItems, matchedRow ? matchedRow.Keterangan : '');
