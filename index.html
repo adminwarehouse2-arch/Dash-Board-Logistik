@@ -73,6 +73,21 @@
         </div>
       </div>
 
+      <div class="bg-white px-4 py-2.5 rounded-xl border border-indigo-100 shadow-2xs flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 text-xs">
+        <div class="flex items-center gap-2 text-slate-600">
+          <span class="bg-indigo-100 text-indigo-900 font-extrabold px-2 py-0.5 rounded">Ekstensi Flow Report</span>
+          <span>Sinkronisasi kolom <b>VALUE</b> otomatis dari sheet <b>Tarikan Flow Report</b> (termasuk pencocokan lintas tanggal & nomor dokumen/PO).</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="if(window.FlowReportExtension){window.FlowReportExtension.resync();}" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-900 font-bold px-3 py-1 rounded-lg border border-indigo-200 transition">
+            <i class="fa-solid fa-wand-magic-sparkles mr-1 text-amber-500"></i> Re-Match Flow Value
+          </button>
+          <button onclick="console.table(window.FlowReportExtension ? window.FlowReportExtension.audit() : []); alert('Log pencocokan Value sudah dicetak ke Console (F12).');" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-3 py-1 rounded-lg border border-slate-200 transition">
+            <i class="fa-solid fa-list-check mr-1"></i> Cek Log
+          </button>
+        </div>
+      </div>
+
       <div id="calendarMatrixContainer" class="space-y-6"></div>
 
       <!-- OUTSTANDING PO -->
@@ -608,37 +623,99 @@
       });
     }
 
+    // Ekstensi konfigurasi pencocokan Tarikan Flow Report
+    const FLOW_EXT_CONFIG = {
+      preferFlowReportValue: true,     // Utamakan nilai dari Tarikan Flow Report jika ditemukan
+      allowDateFallback: true,         // Jika tanggal kirim tidak cocok persis, cari berdasarkan No Dokumen/SL/PO atau Customer
+      includeTaxWhenRawSubTotal: false // Biarkan nilai asli kolom Flow Report apa adanya sesuai sheet
+    };
+
+    let flowMatchAudit = [];
+
+    function extractDocTokens(text) {
+      if (!text) return [];
+      const matches = String(text).toUpperCase().match(/[A-Z]{2,}\d{6,}|\d{10,}/g) || [];
+      return [...new Set(matches.map(m => cleanString(m)).filter(Boolean))];
+    }
+
+    function detectFlowColumns(rows) {
+      // Deteksi otomatis indeks kolom jika header berubah, dengan default A=0, C=2, E=4, K=10, M=12
+      let colDoc = 0, colDate = 2, colCust = 4, colVal = 10, colKet = 12;
+      for (let i = 0; i < Math.min(rows.length, 10); i++) {
+        const r = rows[i] || [];
+        const joined = r.map(c => String(c || '').toLowerCase().trim());
+        const hasHeaderHint = joined.some(h =>
+          h.includes('transaction') || h.includes('dokumen') || h.includes('tanggal') ||
+          h.includes('customer') || h.includes('total') || h.includes('value') || h.includes('amount')
+        );
+        if (hasHeaderHint) {
+          r.forEach((cell, idx) => {
+            const h = String(cell || '').toLowerCase().trim();
+            if (!h) return;
+            if ((h.includes('transaction') || h.includes('no sl') || h.includes('no dok') || h === 'no') && idx <= 3) colDoc = idx;
+            else if (h.includes('tanggal') || h.includes('tgl') || h.includes('date')) colDate = idx;
+            else if (h.includes('customer') || h.includes('cust') || h.includes('outlet') || h.includes('store')) colCust = idx;
+            else if (h.includes('total') || h.includes('value') || h.includes('amount') || h.includes('nilai') || h.includes('rupiah') || h.includes('grand')) colVal = idx;
+            else if (h.includes('ket') || h.includes('note') || h.includes('remark') || h.includes('po')) colKet = idx;
+          });
+          break;
+        }
+      }
+      return { colDoc, colDate, colCust, colVal, colKet };
+    }
+
     function processFlowReportMatrix(rows) {
       flowReportData = [];
       flowByDocNo = {};
       flowByDate = {};
 
+      if (!rows || rows.length === 0) return;
+      const colsMap = detectFlowColumns(rows);
+
       for (let i = 0; i < rows.length; i++) {
         const cols = rows[i];
-        if (!cols || cols.length < 11) continue;
+        if (!cols || cols.length <= Math.max(colsMap.colDoc, colsMap.colVal)) continue;
 
-        const docNo = String(cols[0] || '').trim();
-        const rawTglKirim = String(cols[2] || '').trim();
-        const rawCust = String(cols[4] || '').trim();
-        const rawColK = String(cols[10] || '').trim();
-        const rawKetM = String(cols[12] || '').trim();
+        const docNo = String(cols[colsMap.colDoc] || '').trim();
+        const rawTglKirim = String(cols[colsMap.colDate] || '').trim();
+        const rawCust = String(cols[colsMap.colCust] || '').trim();
+        const rawColK = String(cols[colsMap.colVal] || '').trim();
+        const rawKetM = String(cols[colsMap.colKet] || '').trim();
 
-        if (!docNo || docNo.toLowerCase().includes('transaction') || rawColK.toLowerCase().includes('total')) continue;
+        const docLower = docNo.toLowerCase();
+        const valLower = rawColK.toLowerCase();
+        if (
+          docLower === 'transaction number' ||
+          docLower === 'no dokumen' ||
+          docLower === 'transaction no' ||
+          valLower.includes('total') && !/[0-9]/.test(rawColK.replace(/[^0-9]/g, ''))
+        ) {
+          continue;
+        }
 
         const valK = parseIndoCurrency(rawColK);
         const normTgl = normalizeDateString(rawTglKirim);
         const cleanDoc = cleanString(docNo);
+        const tokens = extractDocTokens(`${docNo} ${rawCust} ${rawKetM}`);
 
         if (cleanDoc) {
-          flowByDocNo[cleanDoc] = valK;
+          flowByDocNo[cleanDoc] = (flowByDocNo[cleanDoc] || 0) + valK;
         }
+        tokens.forEach(tok => {
+          if (tok && flowByDocNo[tok] === undefined) {
+            flowByDocNo[tok] = valK;
+          }
+        });
 
         const entry = {
           DocNo: docNo,
           CleanDocNo: cleanDoc,
+          Tokens: tokens,
           TanggalKirim: normTgl,
           Customer: rawCust,
           CleanCust: cleanCompanyName(rawCust),
+          RawCleanCust: cleanString(rawCust),
+          KetM: rawKetM,
           CleanKetM: cleanCompanyName(rawKetM),
           ValueColK: valK
         };
@@ -651,112 +728,148 @@
       }
     }
 
-    function processOrderDetailsData(data) {
-      orderDetailsData = [];
-      ordersByDate = {};
-      ordersByCust = {};
+    function isCustomerMatch(targetRow, candidateCleanName, candidateRawText = '') {
+      const targetComp = cleanCompanyName(targetRow.Customer);
+      const targetRaw = targetRow.CleanCustomer;
+      const candComp = cleanCompanyName(candidateCleanName);
+      const candRaw = cleanString(candidateRawText);
 
-      for (let i = 0; i < data.length; i++) {
-        const item = data[i];
-        const getVal = keys => {
-          for (let k of keys) {
-            if (item[k] !== undefined && String(item[k]).trim() !== '') return String(item[k]).trim();
-          }
-          return '';
-        };
-        const parseNum = val => parseFloat(String(val || '0').replace(/[^0-9.-]/g, '')) || 0;
-
-        const normTgl = normalizeDateString(getVal(['Tanggal Kirim', 'Tanggal', 'Transaction Date']));
-        const custName = getVal(['Nama Customer', 'Customer', 'Destination']);
-        const cleanCust = cleanString(custName);
-
-        const parsed = {
-          TanggalKirim: normTgl,
-          NamaCustomer: custName,
-          CleanCustomer: cleanCust,
-          TransactionNumber: getVal(['Transaction Number', 'No Dokumen']),
-          NoPO: getVal(['NO PO', 'PO Number']) || '-',
-          Status: getVal(['Status', 'F', 'status']) || '-',
-          Armada: getVal(['Armada']) || '-',
-          NamaBarang: getVal(['Product Name', 'Nama Barang', 'O']) || '-',
-          KodeBarang: getVal(['Product Code', 'Kode Barang', 'P']) || '-',
-          Unit: getVal(['Unit', 'Q']) || 'Pack',
-          Qty: parseNum(getVal(['Qty', 'R'])),
-          DeliveredQty: parseNum(getVal(['Delivered Qty', 'S'])),
-          OutstandingQty: parseNum(getVal(['Outstanding Qty', 'T'])),
-          Note: getVal(['Note', 'Catatan', 'Keterangan']) || ''
-        };
-
-        if (parsed.TanggalKirim || parsed.NamaCustomer) {
-          orderDetailsData.push(parsed);
-          if (normTgl) {
-            if (!ordersByDate[normTgl]) ordersByDate[normTgl] = [];
-            ordersByDate[normTgl].push(parsed);
-          }
-          if (cleanCust) {
-            if (!ordersByCust[cleanCust]) ordersByCust[cleanCust] = [];
-            ordersByCust[cleanCust].push(parsed);
-          }
+      if (targetComp.length >= 2 && candComp.length >= 2) {
+        if (targetComp === candComp || candComp.includes(targetComp) || targetComp.includes(candComp)) {
+          return true;
         }
       }
+      if (targetRaw.length >= 3 && (candRaw.includes(targetRaw) || candComp.includes(targetRaw))) {
+        return true;
+      }
+      // Pecah kata signifikan (misalnya "aeon", "paris", "van", "java", "bandung")
+      const words = String(targetRow.Customer || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter(w => w.length >= 4 && !['aeon', 'store', 'pt', 'cv', 'tbk', 'kirim', 'order'].includes(w));
+
+      if (words.length >= 2) {
+        const hay = `${candidateCleanName} ${candidateRawText}`.toLowerCase();
+        const hitCount = words.filter(w => hay.includes(w)).length;
+        if (hitCount >= Math.min(2, words.length)) return true;
+      }
+      return false;
     }
 
-    // Lookup O(1) per tanggal — tidak lagi memindai seluruh ribuan data untuk setiap baris
+    // Sinkronisasi Value dari Tarikan Flow Report (dengan dukungan tanggal sama, dokumen/PO/SL, serta fallback lintas tanggal)
     function syncAllMissingValues() {
+      flowMatchAudit = [];
       if (!rawData.length || !flowReportData.length) return;
 
       for (let i = 0; i < rawData.length; i++) {
         const row = rawData[i];
-        if (row.Value === 0) {
-          const targetDate = row.Tanggal;
-          const cleanTargetCust = row.CleanCustomer;
-          const cleanCompanyTarget = cleanCompanyName(row.Customer);
-          let resolvedValue = 0;
+        const targetDate = row.Tanggal;
+        let resolvedValue = 0;
+        let matchSource = 'none';
+        let matchedDocs = [];
 
-          // JALUR 1: Cek langsung dari bucket tanggal di ordersByDate
-          const dateOrders = ordersByDate[targetDate];
-          if (dateOrders && dateOrders.length > 0) {
-            const seenDocs = new Set();
-            for (let j = 0; j < dateOrders.length; j++) {
-              const o = dateOrders[j];
-              const oCust = o.CleanCustomer;
-              if (oCust === cleanTargetCust || oCust.includes(cleanTargetCust) || cleanTargetCust.includes(oCust)) {
-                const docKey = cleanString(o.TransactionNumber);
-                if (docKey && !seenDocs.has(docKey)) {
-                  seenDocs.add(docKey);
-                  if (flowByDocNo[docKey] !== undefined) {
-                    resolvedValue += flowByDocNo[docKey];
-                  }
+        const dateOrders = ordersByDate[targetDate] || [];
+        const custOrders = ordersByCust[row.CleanCustomer] || [];
+        const relevantOrders = dateOrders.length > 0 ? dateOrders : custOrders;
+
+        // 1. Cocokkan via nomor transaksi / PO / SL pada INPUT ORDER
+        if (relevantOrders.length > 0) {
+          const seenDocs = new Set();
+          for (let j = 0; j < relevantOrders.length; j++) {
+            const o = relevantOrders[j];
+            if (isCustomerMatch(row, o.NamaCustomer, `${o.TransactionNumber} ${o.NoPO} ${o.Note}`)) {
+              const docKeys = [
+                cleanString(o.TransactionNumber),
+                ...extractDocTokens(`${o.TransactionNumber} ${o.NoPO} ${o.Note}`)
+              ].filter(Boolean);
+
+              for (const dk of docKeys) {
+                if (!seenDocs.has(dk) && flowByDocNo[dk] !== undefined && flowByDocNo[dk] > 0) {
+                  seenDocs.add(dk);
+                  resolvedValue += flowByDocNo[dk];
+                  matchedDocs.push(o.TransactionNumber || dk);
+                  matchSource = 'INPUT_ORDER -> Tarikan Flow Report';
                 }
               }
             }
-          }
-
-          // JALUR 2 & 3: Cek langsung dari bucket tanggal di flowByDate
-          if (resolvedValue === 0 && cleanCompanyTarget.length >= 3) {
-            const dateFlows = flowByDate[targetDate];
-            if (dateFlows && dateFlows.length > 0) {
-              const uniqueDocTotals = {};
-              for (let j = 0; j < dateFlows.length; j++) {
-                const f = dateFlows[j];
-                const matchColE = f.CleanCust && (f.CleanCust === cleanCompanyTarget || f.CleanCust.includes(cleanCompanyTarget) || cleanCompanyTarget.includes(f.CleanCust));
-                const matchColM = f.CleanKetM && f.CleanKetM.includes(cleanCompanyTarget);
-                if (matchColE || matchColM) {
-                  const k = f.CleanDocNo || `IDX_${j}`;
-                  if (uniqueDocTotals[k] === undefined) {
-                    uniqueDocTotals[k] = f.ValueColK;
-                    resolvedValue += f.ValueColK;
-                  }
-                }
-              }
-            }
-          }
-
-          if (resolvedValue > 0) {
-            row.Value = resolvedValue;
           }
         }
+
+        // 2. Cocokkan langsung di Tarikan Flow Report pada tanggal yang sama
+        if (resolvedValue === 0) {
+          const dateFlows = flowByDate[targetDate] || [];
+          const uniqueDocTotals = {};
+          for (let j = 0; j < dateFlows.length; j++) {
+            const f = dateFlows[j];
+            if (f.ValueColK > 0 && isCustomerMatch(row, f.Customer, `${f.DocNo} ${f.KetM}`)) {
+              const k = f.CleanDocNo || `DATE_${targetDate}_${j}`;
+              if (uniqueDocTotals[k] === undefined) {
+                uniqueDocTotals[k] = f.ValueColK;
+                resolvedValue += f.ValueColK;
+                matchedDocs.push(f.DocNo || k);
+                matchSource = 'Tarikan Flow Report (Same Date)';
+              }
+            }
+          }
+        }
+
+        // 3. Ekstensi Fallback: jika tanggal di Flow Report berbeda (misalnya tanggal input/SO vs tanggal kirim), cari kecocokan customer/dokumen
+        if (resolvedValue === 0 && FLOW_EXT_CONFIG.allowDateFallback) {
+          const uniqueDocTotals = {};
+          for (let j = 0; j < flowReportData.length; j++) {
+            const f = flowReportData[j];
+            if (f.ValueColK > 0 && isCustomerMatch(row, f.Customer, `${f.DocNo} ${f.KetM}`)) {
+              const k = f.CleanDocNo || `ALL_${j}`;
+              if (uniqueDocTotals[k] === undefined) {
+                uniqueDocTotals[k] = f.ValueColK;
+                resolvedValue += f.ValueColK;
+                matchedDocs.push(`${f.DocNo || k} (${f.TanggalKirim || '-'})`);
+                matchSource = 'Tarikan Flow Report (Cross-Date Match)';
+              }
+            }
+          }
+        }
+
+        if (resolvedValue > 0 && (row.Value === 0 || FLOW_EXT_CONFIG.preferFlowReportValue)) {
+          row.Value = resolvedValue;
+          row.FlowSource = matchSource;
+          row.FlowDocs = [...new Set(matchedDocs)];
+        } else {
+          row.FlowSource = row.Value > 0 ? 'Sheet Jadwal' : 'Tidak Ditemukan di Flow Report';
+          row.FlowDocs = [];
+        }
+
+        flowMatchAudit.push({
+          Tanggal: row.Tanggal,
+          Armada: row.Armada,
+          Customer: row.Customer,
+          Value: row.Value,
+          Source: row.FlowSource,
+          Docs: row.FlowDocs.join(', ')
+        });
       }
+
+      // Expose helper ekstensi di window agar mudah dipanggil dari Console / tombol ekstensi
+      window.FlowReportExtension = {
+        config: FLOW_EXT_CONFIG,
+        audit: () => flowMatchAudit,
+        findByDocOrCust: (keyword) => {
+          const q = cleanString(keyword);
+          return flowReportData.filter(f =>
+            f.CleanDocNo.includes(q) ||
+            f.CleanCust.includes(q) ||
+            f.CleanKetM.includes(q) ||
+            f.Tokens.some(t => t.includes(q))
+          );
+        },
+        resync: () => {
+          syncAllMissingValues();
+          if (activeTab === 'dashboard') renderCalendarDashboard();
+          else if (activeTab === 'pickup') renderPickupCalendar();
+          else renderDashboard();
+        }
+      };
     }
 
     function processRawData(jadwalData, tambahanData = []) {
