@@ -38,6 +38,9 @@
         <span id="syncBadge" class="bg-indigo-800 text-indigo-200 text-xs px-3 py-1.5 rounded-lg border border-indigo-700 flex items-center gap-1.5 whitespace-nowrap">
           <i class="fa-solid fa-spinner fa-spin text-amber-300"></i> Syncing...
         </span>
+        <button onclick="openHeaderDownloadModal()" class="bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold px-3.5 py-1.5 rounded-lg text-xs transition flex items-center gap-1.5 shadow whitespace-nowrap">
+          <i class="fa-solid fa-file-excel"></i> Download
+        </button>
         <button onclick="fetchSheetData(true)" class="bg-amber-500 hover:bg-amber-600 text-slate-900 font-semibold px-4 py-1.5 rounded-lg text-xs transition flex items-center gap-2 shadow whitespace-nowrap">
           <i class="fa-solid fa-rotate"></i> Sync Data
         </button>
@@ -255,6 +258,83 @@
       </div>
     </section>
   </main>
+
+  <!-- POPUP FILTER TANGGAL & DOWNLOAD EXCEL DARI HEADER -->
+  <div id="headerDownloadModal" class="fixed inset-0 bg-slate-900/65 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-slate-200">
+      <div class="bg-indigo-950 text-white px-5 py-4 flex justify-between items-center">
+        <div class="flex items-center gap-2.5">
+          <div class="bg-emerald-500 text-slate-950 p-2 rounded-lg font-bold">
+            <i class="fa-solid fa-file-excel text-base"></i>
+          </div>
+          <div>
+            <h3 class="font-bold text-base leading-tight">Download Data Excel</h3>
+            <p class="text-[11px] text-indigo-200">Filter rentang tanggal dari tanggal 1 ke tanggal berikutnya</p>
+          </div>
+        </div>
+        <button onclick="closeHeaderDownloadModal()" class="text-indigo-200 hover:text-white text-lg font-bold p-1">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-4">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-[11px] font-bold text-slate-500 uppercase mr-1">Pintasan:</span>
+          <button type="button" onclick="setDownloadPreset('current_month')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200">
+            Tanggal 1 s/d Akhir Bulan
+          </button>
+          <button type="button" onclick="setDownloadPreset('last_7_days')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200">
+            7 Hari Terakhir
+          </button>
+          <button type="button" onclick="setDownloadPreset('all_dates')" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200">
+            Semua Tanggal
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Dari Tanggal</label>
+            <input type="date" id="dlStartDate" onchange="updateHeaderDownloadSummary()" class="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Sampai Tanggal</label>
+            <input type="date" id="dlEndDate" onchange="updateHeaderDownloadSummary()" class="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Filter Armada</label>
+          <select id="dlArmadaSelect" onchange="updateHeaderDownloadSummary()" class="w-full px-3 py-2 text-xs font-bold border border-slate-300 rounded-lg bg-slate-50 text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            <option value="ALL">Semua Armada</option>
+          </select>
+        </div>
+
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 grid grid-cols-3 gap-2 text-center">
+          <div>
+            <span class="block text-[10px] font-bold uppercase text-slate-400">Jumlah Data</span>
+            <span id="dlSummaryCount" class="text-base font-black text-indigo-950">0</span>
+          </div>
+          <div>
+            <span class="block text-[10px] font-bold uppercase text-slate-400">Total Dokumen</span>
+            <span id="dlSummaryDok" class="text-base font-black text-amber-600">0 Dok</span>
+          </div>
+          <div>
+            <span class="block text-[10px] font-bold uppercase text-slate-400">Total Value</span>
+            <span id="dlSummaryValue" class="text-base font-black text-purple-700">Rp 0</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-slate-50 px-5 py-3.5 border-t flex justify-end items-center gap-2">
+        <button type="button" onclick="closeHeaderDownloadModal()" class="px-4 py-2 rounded-lg text-xs font-bold bg-slate-200 hover:bg-slate-300 text-slate-700">
+          Batal
+        </button>
+        <button type="button" onclick="executeHeaderExcelDownload()" class="px-4 py-2 rounded-lg text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white shadow flex items-center gap-1.5">
+          <i class="fa-solid fa-download"></i> Download Excel (.xlsx)
+        </button>
+      </div>
+    </div>
+  </div>
 
   <!-- MODAL DETAIL BARANG & EDIT KETERANGAN -->
   <div id="documentModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-2 md:p-4">
@@ -1066,6 +1146,111 @@
       }
     }
 
+    // POPUP DOWNLOAD EXCEL DARI HEADER ATAS
+    function openHeaderDownloadModal() {
+      const armadas = [...new Set(rawData.map(i => i.Armada).filter(Boolean))];
+      const dlArmSelect = document.getElementById('dlArmadaSelect');
+      const currentSelectedArm = dlArmSelect.value || 'ALL';
+      dlArmSelect.innerHTML = '<option value="ALL">Semua Armada</option>' + armadas.map(a => `<option value="${a}">${a}</option>`).join('');
+      if ([...dlArmSelect.options].some(o => o.value === currentSelectedArm)) {
+        dlArmSelect.value = currentSelectedArm;
+      }
+
+      const startInput = document.getElementById('dlStartDate');
+      const endInput = document.getElementById('dlEndDate');
+      if (!startInput.value || !endInput.value) {
+        setDownloadPreset('current_month');
+      } else {
+        updateHeaderDownloadSummary();
+      }
+
+      document.getElementById('headerDownloadModal').classList.remove('hidden');
+    }
+
+    function closeHeaderDownloadModal() {
+      document.getElementById('headerDownloadModal').classList.add('hidden');
+    }
+
+    function setDownloadPreset(preset) {
+      const startInput = document.getElementById('dlStartDate');
+      const endInput = document.getElementById('dlEndDate');
+
+      if (preset === 'all_dates') {
+        const isoDates = rawData.map(r => r.ISODate).filter(Boolean).sort();
+        startInput.value = isoDates[0] || '';
+        endInput.value = isoDates[isoDates.length - 1] || '';
+      } else if (preset === 'last_7_days') {
+        const now = new Date();
+        const past = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+        const toISO = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        startInput.value = toISO(past);
+        endInput.value = toISO(now);
+      } else {
+        const mSelect = document.getElementById('monthSelect');
+        const ySelect = document.getElementById('yearSelect');
+        const year = mSelect ? parseInt(ySelect.value, 10) : new Date().getFullYear();
+        const month = mSelect ? parseInt(mSelect.value, 10) : new Date().getMonth();
+        const lastDay = new Date(year, month + 1, 0).getDate();
+        startInput.value = `${year}-${String(month + 1).padStart(2, '0')}-01`;
+        endInput.value = `${year}-${String(month + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+      }
+
+      updateHeaderDownloadSummary();
+    }
+
+    function getHeaderDownloadRows() {
+      const startISO = document.getElementById('dlStartDate').value;
+      const endISO = document.getElementById('dlEndDate').value;
+      const armFilter = document.getElementById('dlArmadaSelect').value;
+
+      return rawData
+        .filter(item => {
+          const armOk = armFilter === 'ALL' || item.Armada === armFilter;
+          if (!armOk) return false;
+          if (!startISO && !endISO) return true;
+          if (!item.ISODate) return false;
+          if (startISO && item.ISODate < startISO) return false;
+          if (endISO && item.ISODate > endISO) return false;
+          return true;
+        })
+        .sort((a, b) => {
+          if (a.ISODate && b.ISODate && a.ISODate !== b.ISODate) return a.ISODate.localeCompare(b.ISODate);
+          return a.Daerah.localeCompare(b.Daerah, 'id', { sensitivity: 'base' });
+        });
+    }
+
+    function updateHeaderDownloadSummary() {
+      const rows = getHeaderDownloadRows();
+      let totDok = 0;
+      let totVal = 0;
+      for (let i = 0; i < rows.length; i++) {
+        totDok += rows[i].TotalDokumen || 0;
+        totVal += rows[i].Value || 0;
+      }
+      document.getElementById('dlSummaryCount').innerText = rows.length.toLocaleString('id-ID');
+      document.getElementById('dlSummaryDok').innerText = `${totDok.toLocaleString('id-ID')} Dok`;
+      document.getElementById('dlSummaryValue').innerText = `Rp ${totVal.toLocaleString('id-ID')}`;
+    }
+
+    function executeHeaderExcelDownload() {
+      const startISO = document.getElementById('dlStartDate').value;
+      const endISO = document.getElementById('dlEndDate').value;
+      if (startISO && endISO && startISO > endISO) {
+        alert('Tanggal "Dari Tanggal" tidak boleh lebih besar dari "Sampai Tanggal".');
+        return;
+      }
+
+      const rows = getHeaderDownloadRows();
+      if (!rows.length) {
+        alert('Tidak ada data pengiriman pada rentang tanggal yang dipilih.');
+        return;
+      }
+
+      const rangeLabel = `${startISO || 'Awal'}_sd_${endISO || 'Akhir'}`;
+      exportRowsToExcel(rows, `Jadwal_Kirim_${rangeLabel}.xlsx`, 'Jadwal Kirim');
+      closeHeaderDownloadModal();
+    }
+
     function openDocumentModal(customerName, tanggalStr, armadaName) {
       activeModalContext = { customer: customerName, tanggal: tanggalStr, armada: armadaName };
       document.getElementById('modalCustomerName').innerText = customerName;
@@ -1204,10 +1389,11 @@
 
     function closeDocumentModal() { document.getElementById('documentModal').classList.add('hidden'); }
 
-    // FUNGSI DOWNLOAD EXCEL (FORMAT SESUAI GAMBAR 3)
     function buildExcelRowsFromList(items) {
       return items.map((r, idx) => ({
         'NO': idx + 1,
+        'TANGGAL': r.Tanggal || '-',
+        'ARMADA': r.Armada || '-',
         'CUSTOMER': r.Customer || '-',
         'DAERAH': r.Daerah || '-',
         'DOKUMEN': `${r.TotalDokumen || 1} Dok`,
@@ -1230,11 +1416,13 @@
 
       const formattedData = buildExcelRowsFromList(rows);
       const worksheet = XLSX.utils.json_to_sheet(formattedData, {
-        header: ['NO', 'CUSTOMER', 'DAERAH', 'DOKUMEN', 'BERAT', 'COST', 'VALUE', 'KETERANGAN']
+        header: ['NO', 'TANGGAL', 'ARMADA', 'CUSTOMER', 'DAERAH', 'DOKUMEN', 'BERAT', 'COST', 'VALUE', 'KETERANGAN']
       });
 
       worksheet['!cols'] = [
         { wch: 6 },
+        { wch: 14 },
+        { wch: 14 },
         { wch: 32 },
         { wch: 24 },
         { wch: 12 },
