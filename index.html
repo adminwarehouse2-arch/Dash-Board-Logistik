@@ -7,6 +7,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"/>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head>
 <body class="bg-slate-100 text-slate-800 font-sans min-h-screen pb-12">
 
@@ -156,7 +157,10 @@
           </div>
           <div class="flex items-center gap-2 flex-wrap">
             <button onclick="resetFilters()" class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-4 py-2 rounded-lg text-sm font-semibold">Reset</button>
-            <button onclick="downloadCSV()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-semibold">Unduh Excel/CSV</button>
+            <button onclick="downloadExcelFiltered()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-1.5">
+              <i class="fa-solid fa-file-excel"></i> Download Excel (.xlsx)
+            </button>
+            <button onclick="downloadCSV()" class="bg-teal-700 hover:bg-teal-800 text-white px-4 py-2 rounded-lg text-sm font-semibold">Unduh CSV</button>
             <button onclick="window.print()" class="bg-slate-800 hover:bg-slate-900 text-white px-4 py-2 rounded-lg text-sm font-semibold">Cetak</button>
           </div>
         </div>
@@ -367,7 +371,7 @@
   <!-- MODAL FULL VIEW ARMADA (TANPA SLIDE) -->
   <div id="armadaFullModal" class="fixed inset-0 bg-slate-900/65 backdrop-blur-sm z-50 hidden flex items-center justify-center p-2 md:p-4">
     <div class="bg-white rounded-2xl shadow-2xl max-w-6xl w-full max-h-[92vh] flex flex-col overflow-hidden">
-      <div class="bg-indigo-950 text-white px-6 py-4 flex justify-between items-center">
+      <div class="bg-indigo-950 text-white px-6 py-4 flex justify-between items-center gap-3">
         <div class="flex items-center space-x-3">
           <div class="bg-amber-400 p-2 rounded-lg text-slate-900"><i class="fa-solid fa-truck text-lg"></i></div>
           <div>
@@ -375,7 +379,12 @@
             <p class="text-xs text-indigo-200" id="armadaFullModalSubtitle">Tampilan Penuh (Tanpa Slide)</p>
           </div>
         </div>
-        <button onclick="closeArmadaFullModal()" class="text-indigo-200 hover:text-white text-xl font-bold p-1"><i class="fa-solid fa-xmark"></i></button>
+        <div class="flex items-center gap-2">
+          <button onclick="downloadArmadaFullExcel()" class="bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-extrabold text-xs px-3.5 py-2 rounded-lg shadow flex items-center gap-1.5 whitespace-nowrap">
+            <i class="fa-solid fa-file-excel"></i> Download Excel
+          </button>
+          <button onclick="closeArmadaFullModal()" class="text-indigo-200 hover:text-white text-xl font-bold p-1"><i class="fa-solid fa-xmark"></i></button>
+        </div>
       </div>
 
       <div class="p-4 md:p-6 overflow-y-auto flex-1 space-y-4">
@@ -391,14 +400,14 @@
           <table class="w-full text-left border-collapse text-xs md:text-sm">
             <thead class="bg-slate-800 text-white uppercase text-[11px] tracking-wider">
               <tr>
-                <th class="py-3 px-3 text-center w-12">No</th>
-                <th class="py-3 px-3">Customer</th>
-                <th class="py-3 px-3">Daerah</th>
-                <th class="py-3 px-3 text-center">Dokumen</th>
-                <th class="py-3 px-3 text-right">Berat</th>
-                <th class="py-3 px-3 text-right">Cost</th>
-                <th class="py-3 px-3 text-right">Value</th>
-                <th class="py-3 px-3">Keterangan</th>
+                <th class="py-3 px-3 text-center w-12">NO</th>
+                <th class="py-3 px-3">CUSTOMER</th>
+                <th class="py-3 px-3">DAERAH</th>
+                <th class="py-3 px-3 text-center">DOKUMEN</th>
+                <th class="py-3 px-3 text-right">BERAT</th>
+                <th class="py-3 px-3 text-right">COST</th>
+                <th class="py-3 px-3 text-right">VALUE</th>
+                <th class="py-3 px-3">KETERANGAN</th>
               </tr>
             </thead>
             <tbody id="armadaFullModalBody" class="divide-y divide-slate-100 bg-white"></tbody>
@@ -428,14 +437,15 @@
     let orderDetailsData = [];
     let flowReportData = [];
     let flowByDocNo = {};
-    let flowByDate = {};      // Index O(1) per tanggal untuk Flow Report
-    let ordersByDate = {};    // Index O(1) per tanggal untuk Input Order
-    let ordersByCust = {};    // Index O(1) per customer untuk Input Order
+    let flowByDate = {};
+    let ordersByDate = {};
+    let ordersByCust = {};
     let datesList = [];
     let currentDateIndex = 0;
     let activeTab = 'dashboard';
+    let activeFullModalRows = [];
+    let activeFullModalMeta = { armada: '', tanggal: '' };
 
-    // Cache untuk Lazy Rendering Accordion di Kalender Dashboard
     const lazyAccordionStore = new Map();
     let filterDebounceTimer = null;
     let isFetching = false;
@@ -446,7 +456,6 @@
     let activeModalContext = { customer: '', tanggal: '', armada: '' };
     let activePreviewImageKey = '';
 
-    // Memoization cache untuk string cleaning agar tidak regex berulang-ulang
     const cleanStrCache = new Map();
     const cleanCompCache = new Map();
     const normDateCache = new Map();
@@ -520,7 +529,6 @@
       document.getElementById('pickupMonthSelect').value = today.getMonth();
       document.getElementById('pickupYearSelect').value = today.getFullYear();
 
-      // Hydrate dari cache instan tanpa menunggu jaringan
       try {
         const cachedJadwal = localStorage.getItem('cache_raw_jadwal_v2');
         if (cachedJadwal) {
@@ -531,7 +539,6 @@
         }
       } catch (e) {}
 
-      // Fetch jaringan dijalankan sedikit setelah frame pertama selesai dirender agar 0ms UI freeze
       requestAnimationFrame(() => fetchSheetData(true));
     });
 
@@ -591,7 +598,6 @@
       return `${normalizeDateString(tanggal)}_${cleanString(customer)}`;
     }
 
-    // Menggunakan Web Worker pada PapaParse agar parsing ribuan baris CSV tidak membuat browser macet/freeze
     function fetchRawMatrixCSV(url, timeoutMs = 8000) {
       return new Promise(resolve => {
         let done = false;
@@ -622,7 +628,6 @@
       });
     }
 
-    // Cache memori untuk Flow Report & Input Order agar sinkronisasi cepat tanpa menunggu ulang sheet besar bila tidak perlu
     let cachedFlowRows = [];
     let cachedOrderRows = [];
     let lastFlowSyncAt = 0;
@@ -669,11 +674,9 @@
       const badge = document.getElementById('syncBadge');
       badge.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-amber-300"></i> Syncing...`;
 
-      // Hanya gunakan cache-buster saat user eksplisit klik Sync Data dengan forceBust=true
       const bust = forceBust ? `&_t=${Date.now()}` : '';
       const isFlowFresh = !forceBust && cachedFlowRows.length > 0 && (Date.now() - lastFlowSyncAt < 300000);
 
-      // Tahap 1 (Cepat): prioritaskan Jadwal + Tambahan Routing agar kalender langsung update tanpa menunggu Flow Report besar
       const fastJadwalPromise = fetchCSVWithTimeout(CSV_JADWAL_URL + bust, 8000);
       const fastTambahanPromise = fetchCSVWithTimeout(CSV_TAMBAHAN_URL + bust, 8000);
 
@@ -690,7 +693,6 @@
         }
       });
 
-      // Tahap 2 (Paralel di latar belakang): ambil Tarikan Flow Report & INPUT ORDER, lalu re-match Value begitu tiba
       const flowPromise = isFlowFresh
         ? Promise.resolve(cachedFlowRows)
         : fetchRawMatrixCSV(CSV_FLOW_GID_URL + bust, 9000).then(async rows => {
@@ -717,11 +719,10 @@
         });
     }
 
-    // Ekstensi konfigurasi pencocokan Tarikan Flow Report
     const FLOW_EXT_CONFIG = {
-      preferFlowReportValue: true,     // Utamakan nilai dari Tarikan Flow Report jika ditemukan
-      useSubtotalColumn: true,         // Gunakan kolom Subtotal (F) dari Tarikan Flow Report agar selaras dengan Subtotal dokumen
-      allowDateFallback: false,        // Hindari menjumlahkan baris lintas tanggal yang tidak cocok dengan tanggal/dokumen kirim
+      preferFlowReportValue: true,
+      useSubtotalColumn: true,
+      allowDateFallback: false,
       includeTaxWhenRawSubTotal: false
     };
 
@@ -734,7 +735,6 @@
     }
 
     function detectFlowColumns(rows) {
-      // Default layout Tarikan Flow Report: A=0 (Doc), C=2 (Date), E=4 (Customer), F=5 (Subtotal), K=10 (Product Sales Total), M=12 (Additional Info)
       let colDoc = 0, colDate = 2, colCust = 4, colSubtotal = 5, colVal = 10, colKet = 12;
       for (let i = 0; i < Math.min(rows.length, 10); i++) {
         const r = rows[i] || [];
@@ -847,7 +847,6 @@
       if (targetRaw.length >= 3 && (candRaw.includes(targetRaw) || candComp.includes(targetRaw))) {
         return true;
       }
-      // Pecah kata signifikan (misalnya "aeon", "paris", "van", "java", "bandung")
       const words = String(targetRow.Customer || '')
         .toLowerCase()
         .replace(/[^a-z0-9\s]/g, ' ')
@@ -912,7 +911,6 @@
       }
     }
 
-    // Lookup O(1) per tanggal — tidak lagi memindai seluruh ribuan data untuk setiap baris
     function syncAllMissingValues() {
       flowMatchAudit = [];
       if (!rawData.length || !flowReportData.length) return;
@@ -928,7 +926,6 @@
         const custOrders = ordersByCust[row.CleanCustomer] || [];
         const relevantOrders = dateOrders.length > 0 ? dateOrders : custOrders;
 
-        // 1. Cocokkan via nomor transaksi / PO / SL pada INPUT ORDER (prioritas pada tanggal kirim yang sama)
         if (relevantOrders.length > 0) {
           const seenDocs = new Set();
           for (let j = 0; j < relevantOrders.length; j++) {
@@ -950,7 +947,6 @@
           }
         }
 
-        // 2. Cocokkan langsung di Tarikan Flow Report pada tanggal yang sama
         if (resolvedValue === 0) {
           const dateFlows = flowByDate[targetDate] || [];
           const uniqueDocTotals = {};
@@ -968,7 +964,6 @@
           }
         }
 
-        // 3. Ekstensi Fallback: jika tanggal di Flow Report berbeda (misalnya tanggal input/SO vs tanggal kirim), cari kecocokan customer/dokumen
         if (resolvedValue === 0 && FLOW_EXT_CONFIG.allowDateFallback) {
           const uniqueDocTotals = {};
           for (let j = 0; j < flowReportData.length; j++) {
@@ -1004,7 +999,6 @@
         });
       }
 
-      // Expose helper ekstensi di window agar mudah dipanggil dari Console / tombol ekstensi
       window.FlowReportExtension = {
         config: FLOW_EXT_CONFIG,
         audit: () => flowMatchAudit,
@@ -1072,7 +1066,6 @@
       }
     }
 
-    // MODAL DETAIL BARANG & SIMPAN KETERANGAN (Instan tanpa setTimeout buatan)
     function openDocumentModal(customerName, tanggalStr, armadaName) {
       activeModalContext = { customer: customerName, tanggal: tanggalStr, armada: armadaName };
       document.getElementById('modalCustomerName').innerText = customerName;
@@ -1103,11 +1096,9 @@
         return false;
       };
 
-      // Utamakan item pada tanggal kirim yang sama dengan kecocokan nama customer yang ketat
       const dateBucket = ordersByDate[normTargetDate] || [];
       let matchedItems = dateBucket.filter(isStrictCustomerMatch);
 
-      // Jika di tanggal tersebut belum ada item, cek bucket customer yang sama secara ketat
       if (matchedItems.length === 0) {
         const directCustBucket = ordersByCust[cleanTargetCust] || [];
         if (directCustBucket.length > 0) {
@@ -1213,6 +1204,64 @@
 
     function closeDocumentModal() { document.getElementById('documentModal').classList.add('hidden'); }
 
+    // FUNGSI DOWNLOAD EXCEL (FORMAT SESUAI GAMBAR 3)
+    function buildExcelRowsFromList(items) {
+      return items.map((r, idx) => ({
+        'NO': idx + 1,
+        'CUSTOMER': r.Customer || '-',
+        'DAERAH': r.Daerah || '-',
+        'DOKUMEN': `${r.TotalDokumen || 1} Dok`,
+        'BERAT': `${(r.TotalBerat || 0).toLocaleString('id-ID')} gr`,
+        'COST': r.Cost > 0 ? `Rp ${r.Cost.toLocaleString('id-ID')}` : '-',
+        'VALUE': r.Value > 0 ? `Rp ${r.Value.toLocaleString('id-ID')}` : '-',
+        'KETERANGAN': r.Keterangan && String(r.Keterangan).trim() !== '' ? String(r.Keterangan).trim() : '-'
+      }));
+    }
+
+    function exportRowsToExcel(rows, fileName, sheetName = 'Jadwal Kirim') {
+      if (typeof XLSX === 'undefined') {
+        alert('Library Excel belum termuat. Periksa koneksi internet lalu coba lagi.');
+        return;
+      }
+      if (!rows || rows.length === 0) {
+        alert('Tidak ada data untuk diunduh ke Excel!');
+        return;
+      }
+
+      const formattedData = buildExcelRowsFromList(rows);
+      const worksheet = XLSX.utils.json_to_sheet(formattedData, {
+        header: ['NO', 'CUSTOMER', 'DAERAH', 'DOKUMEN', 'BERAT', 'COST', 'VALUE', 'KETERANGAN']
+      });
+
+      worksheet['!cols'] = [
+        { wch: 6 },
+        { wch: 32 },
+        { wch: 24 },
+        { wch: 12 },
+        { wch: 14 },
+        { wch: 18 },
+        { wch: 20 },
+        { wch: 24 }
+      ];
+
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, sheetName.slice(0, 31));
+      XLSX.writeFile(workbook, fileName);
+    }
+
+    function downloadArmadaFullExcel() {
+      const armPart = (activeFullModalMeta.armada || 'Armada').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const tglPart = (activeFullModalMeta.tanggal || new Date().toISOString().slice(0, 10)).replace(/[^a-zA-Z0-9_-]/g, '-');
+      exportRowsToExcel(activeFullModalRows, `Jadwal_${armPart}_${tglPart}.xlsx`, armPart);
+    }
+
+    function downloadExcelFiltered() {
+      const data = getFilteredData();
+      if (!data.length) return alert('Tidak ada data untuk diunduh!');
+      const sorted = [...data].sort((a, b) => a.Daerah.localeCompare(b.Daerah, 'id', { sensitivity: 'base' }));
+      exportRowsToExcel(sorted, `Laporan_Logistik_${new Date().toISOString().slice(0, 10)}.xlsx`, 'Filter Jadwal Kirim');
+    }
+
     function openArmadaFullModal(armName, tanggalStr, isPickupOnly = false) {
       const normTgl = normalizeDateString(tanggalStr);
       const normArm = String(armName || '').trim().toUpperCase() === 'GRAND MAX' ? 'GRANMAX' : String(armName || '').trim().toUpperCase();
@@ -1221,6 +1270,9 @@
         const rArm = String(r.Armada || '').trim().toUpperCase() === 'GRAND MAX' ? 'GRANMAX' : String(r.Armada || '').trim().toUpperCase();
         return r.Tanggal === normTgl && rArm === normArm;
       }).sort((a, b) => a.Daerah.localeCompare(b.Daerah, 'id', { sensitivity: 'base' }));
+
+      activeFullModalRows = items;
+      activeFullModalMeta = { armada: normArm, tanggal: normTgl };
 
       document.getElementById('armadaFullModalTitle').innerText = `Armada ${normArm} — ${normTgl}`;
       document.getElementById('armadaFullModalSubtitle').innerText = `${isPickupOnly ? 'Jadwal Pick Up' : 'Jadwal Pengiriman'} • Tampilan Penuh Tanpa Slide`;
@@ -1244,9 +1296,9 @@
         tbody.innerHTML = `<tr><td colspan="8" class="py-8 text-center text-slate-400">Tidak ada data pengiriman untuk armada ini pada tanggal tersebut.</td></tr>`;
       } else {
         tbody.innerHTML = items.map((r, idx) => {
-          const safeCust = r.Customer.replace(/'/g, "\'");
-          const safeTgl = r.Tanggal.replace(/'/g, "\'");
-          const safeArm = r.Armada.replace(/'/g, "\'");
+          const safeCust = r.Customer.replace(/'/g, "\\'");
+          const safeTgl = r.Tanggal.replace(/'/g, "\\'");
+          const safeArm = r.Armada.replace(/'/g, "\\'");
           return `
             <tr onclick="closeArmadaFullModal(); openDocumentModal('${safeCust}', '${safeTgl}', '${safeArm}')" class="hover:bg-indigo-50/80 transition cursor-pointer">
               <td class="py-2.5 px-3 text-center text-slate-400 font-semibold">${idx + 1}</td>
@@ -1268,7 +1320,6 @@
       document.getElementById('armadaFullModal').classList.add('hidden');
     }
 
-    // KALENDER MATRIX DENGAN LAZY RENDERING ACCORDION
     function renderCalendarDashboard() {
       const container = document.getElementById('calendarMatrixContainer');
       const selectedMonth = parseInt(document.getElementById('monthSelect').value);
@@ -1285,7 +1336,6 @@
       renderPickupPendingList();
     }
 
-    // Membangun isi tabel customer hanya saat accordion diklik (menghemat 85% node DOM di Dashboard)
     function toggleArmadaAccordion(detailsId) {
       const el = document.getElementById(detailsId);
       if (!el) return;
@@ -1477,8 +1527,6 @@
             if (list.length > 0) {
               const totalBerat = list.reduce((s, i) => s + i.TotalBerat, 0);
 
-              // Pada Dashboard utama (tertutup default), simpan data ke Map & render tabel hanya saat diklik.
-              // Pada Tab Pick Up (terbuka default), render langsung.
               let initialInnerHtml = '';
               let renderedAttr = '0';
               if (isPickupOnly) {
@@ -1668,7 +1716,6 @@
     }
     function onDateSelectChange(val) { currentDateIndex = parseInt(val); renderDashboard(); }
 
-    // Debounce pada input pencarian agar mengetik cepat terasa sangat mulus tanpa jeda
     function debouncedApplyFilters() {
       clearTimeout(filterDebounceTimer);
       filterDebounceTimer = setTimeout(() => renderDashboard(), 150);
@@ -1789,7 +1836,7 @@
     function downloadCSV() {
       const data = getFilteredData();
       if (!data.length) return alert('Tidak ada data!');
-      const csv = Papa.unparse(data);
+      const csv = Papa.unparse(buildExcelRowsFromList(data));
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
       a.download = `Laporan_Logistik_${new Date().toISOString().slice(0, 10)}.csv`;
